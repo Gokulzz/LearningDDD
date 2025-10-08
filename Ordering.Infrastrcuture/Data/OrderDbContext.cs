@@ -1,14 +1,20 @@
-﻿using System.Text.Json;
+﻿using MassTransit.Mediator;
+using MediatR;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Ordering.Domain.Abstractions;
 using Ordering.Domain.Models;
+using IMediator = MediatR.IMediator;
 
 namespace Ordering.Infrastructure.Data
 {
     public class OrderDbContext : DbContext 
     {
-        public OrderDbContext(DbContextOptions<OrderDbContext> options) : base(options)
+        private readonly IMediator _mediator;
+        public OrderDbContext(DbContextOptions<OrderDbContext> options, IMediator mediator) : base(options)
         {
+            _mediator = mediator;
+
         }
         //override SaveChangesAsync to handle domain events and outbox messages
         public  override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
@@ -19,17 +25,12 @@ namespace Ordering.Infrastructure.Data
                 .Where(e => e.DomainEvents.Any())
                 .SelectMany(e => e.ClearDomainEvents())
                 .ToList();
-            foreach(var events in domainEvent)
-            {
-                var outboxMessage = new OutboxMessage
+            //publish domain events via mediator
+                foreach (var events in domainEvent)
                 {
-                    Id = Guid.NewGuid(),
-                    OccurredOn = DateTime.Now,
-                    Type = events.GetType().AssemblyQualifiedName ?? string.Empty,
-                    Content = JsonSerializer.Serialize(events, events.GetType())
-                };
-                await OutboxMessages.AddAsync(outboxMessage, cancellationToken);
-            }
+                    await _mediator.Publish(events, cancellationToken);
+                }
+            
             //save everything in one single transaction(Orders, OrderItems, OutboxMessages) 
             return await base.SaveChangesAsync(cancellationToken);
         }
